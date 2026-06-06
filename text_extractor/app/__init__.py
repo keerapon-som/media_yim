@@ -1,1 +1,0 @@
-# Text Extractor Service package

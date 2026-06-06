@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+
+# Go
+/media_yim_sidecar
+*.db
+*.log
+/vendor/
+
+# Node/Vite (Frontend)
+frontend/node_modules/
+frontend/release/
+frontend/dist/
+frontend/build/
+frontend/.env
+frontend/.env.local
+frontend/.env.development.local
+frontend/.env.test.local
+frontend/.env.production.local
+
+# Python (internal/speech_to_text)
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
+**/.venv/
+**/venv/
+**/ENV/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Project specific
+/assets/bin/vec0.dylib
+/assets/bin/vec0.so
+/assets/bin/vec0.dll
+/assets/models/

@@ -1,0 +1,74 @@
+{
+  "name": "media-yim",
+  "version": "1.0.0",
+  "description": "High-performance semantic video search offline",
+  "main": "main/index.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "electron": "electron .",
+    "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\"",
+    "sidecar-build": "cd .. && go build -tags sqlite_extensions -o media_yim_sidecar main.go",
+    "dist": "npm run sidecar-build && npm run build && electron-builder"
+  },
+  "keywords": [],
+  "author": "Media Yim Team",
+  "license": "MIT",
+  "dependencies": {
+    "lucide-react": "^0.300.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.43",
+    "@types/react-dom": "^18.2.17",
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.16",
+    "concurrently": "^8.2.2",
+    "electron": "^28.1.0",
+    "postcss": "^8.4.32",
+    "tailwindcss": "^3.4.0",
+    "typescript": "^5.2.2",
+    "vite": "^5.0.10",
+    "wait-on": "^7.2.0",
+    "electron-builder": "^24.9.1"
+  },
+  "build": {
+    "appId": "com.mediayim.app",
+    "productName": "Media Yim",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "main/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../media_yim_sidecar",
+        "to": "bin/media_yim_sidecar"
+      },
+      {
+        "from": "../media_yim_sidecar.exe",
+        "to": "bin/media_yim_sidecar.exe"
+      },
+      {
+        "from": "../assets",
+        "to": "assets"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "target": [
+        "dmg"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    }
+  }
+}
