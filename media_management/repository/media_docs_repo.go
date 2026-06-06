@@ -95,7 +95,7 @@ func (r *MediaDocsRepo) InsertTranscripts(ctx context.Context, transcripts []ent
 
 	for i, t := range transcripts {
 		n := i * 6
-		valueStrings = append(valueStrings, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, NOW())", n+1, n+2, n+3, n+4, n+5))
+		valueStrings = append(valueStrings, fmt.Sprintf("($%d::uuid, $%d, $%d, $%d, $%d, NOW())", n+1, n+2, n+3, n+4, n+5))
 		valueArgs = append(valueArgs, t.MediaID, t.Text, t.StartMs, t.EndMs, t.SequenceOrder)
 	}
 
