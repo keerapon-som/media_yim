@@ -1,4 +1,4 @@
-.PHONY: help dev-frontend dev-backend build-app clean install-deps
+.PHONY: help dev-frontend dev-backend build-app clean install-deps download-model
 
 # Default target: shows help menu
 help:
@@ -10,10 +10,17 @@ help:
 	@echo "  make dev-backend    - Start Go Sidecar backend server individually on port 8080"
 	@echo "  make build-app      - Build and package the production desktop application"
 	@echo "  make install-deps   - Install Go module dependencies and frontend npm packages"
+	@echo "  make download-model - Download the whisper.cpp base model (ggml-base.bin)"
 	@echo "  make clean          - Delete compiled binaries, dist folders, and release packages"
 	@echo "======================================================================"
 
-# 1. Start Electron + React Desktop Application (Development Mode)
+# 1. Download AI Models
+download-model:
+	@echo "Downloading whisper.cpp base model (ggml-base.bin)..."
+	@if not exist "assets\models" mkdir "assets\models"
+	@curl -L -o assets/models/ggml-base.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+
+# 2. Start Electron + React Desktop Application (Development Mode)
 dev-frontend:
 	@echo "Starting React development server and Electron..."
 	cd frontend && npm run start

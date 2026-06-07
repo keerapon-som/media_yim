@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"media_yim/internal/database"
+
+	"github.com/sirupsen/logrus"
 )
 
 // WhisperSegment represents a single segment from Whisper's JSON output
@@ -85,7 +87,7 @@ func ExtractAudio(videoPath string, outputPath string) error {
 
 	// Command: ffmpeg -i "input.mp4" -ar 16000 -ac 1 -c:a pcm_s16le "temp_audio.wav"
 	cmd := exec.Command(ffmpegPath, "-y", "-i", videoPath, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", outputPath)
-	
+
 	// Capture errors
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
@@ -118,14 +120,17 @@ func TranscribeAudio(audioPath string, modelName string) ([]WhisperSegment, erro
 		return generateMockTranscription(), nil
 	}
 
-	// Determine model file path
-	cwd, _ := os.Getwd()
-	modelPath := filepath.Join(cwd, "assets", "models", modelName)
-	if _, err := os.Stat(modelPath); os.IsNotExist(err) {
-		// Ensure assets/models/ exists
-		_ = os.MkdirAll(filepath.Dir(modelPath), 0755)
-		// Stub model file if missing just to prevent hard crash if binary expects it
-		_ = os.WriteFile(modelPath, []byte("ggml-model-stub"), 0644)
+	// Determine model file path. Use a relative path to avoid issues with non-ASCII characters in the CWD.
+	modelPath := filepath.Join("assets", "models", modelName)
+	absoluteModelPath := ""
+	if cwd, err := os.Getwd(); err == nil {
+		absoluteModelPath = filepath.Join(cwd, modelPath)
+	} else {
+		absoluteModelPath = modelPath // Fallback
+	}
+
+	if _, err := os.Stat(absoluteModelPath); os.IsNotExist(err) {
+		return nil, fmt.Errorf("model file not found at %s", absoluteModelPath)
 	}
 
 	// We'll write to a temp JSON file
@@ -141,7 +146,8 @@ func TranscribeAudio(audioPath string, modelName string) ([]WhisperSegment, erro
 	defer os.Remove(expectedJSONPath)
 
 	cmd := exec.Command(whisperPath, "-m", modelPath, "-f", audioPath, "-oj")
-	
+	logrus.Infof("Executing whisper command: %s", cmd.String())
+
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
 

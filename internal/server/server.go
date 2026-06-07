@@ -12,6 +12,8 @@ import (
 
 	"media_yim/internal/database"
 	"media_yim/internal/pipeline"
+
+	"github.com/sirupsen/logrus"
 )
 
 // Active SSE client connections
@@ -44,7 +46,6 @@ func (s *Server) SetupRoutes() http.Handler {
 	// Media API
 	mux.HandleFunc("/api/media/import", s.handleMediaImport)
 	mux.HandleFunc("/api/media/list", s.handleMediaList)
-	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/video", s.handleVideoServe)
 
 	// Workflow / SSE
@@ -79,6 +80,8 @@ func (s *Server) handleOllamaStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
+	logrus.Infof("Received Ollama status check request from %s", r.RemoteAddr)
 
 	running := s.OllamaClient.CheckRunning()
 	modelExists := false
@@ -174,6 +177,8 @@ func (s *Server) handleMediaImport(w http.ResponseWriter, r *http.Request) {
 		duration = 60.0 // fallback
 	}
 
+	logrus.Infof("Importing media: %s (ID: %s, Size: %d bytes, Duration: %.2f seconds)", fileName, mediaID, fileSize, duration)
+
 	workflowID := fmt.Sprintf("wf_%d", time.Now().UnixNano())
 
 	// Save media to DB
@@ -193,6 +198,8 @@ func (s *Server) handleMediaImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	logrus.Infof("Media metadata saved for %s (ID: %s). Starting import pipeline with workflow ID: %s", fileName, mediaID, workflowID)
+
 	// Save workflow status to DB
 	wf := database.WorkflowStatus{
 		WorkflowID:      workflowID,
@@ -208,6 +215,8 @@ func (s *Server) handleMediaImport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Failed to initialize workflow: %v", err), http.StatusInternalServerError)
 		return
 	}
+
+	logrus.Infof("Workflow initialized for media ID: %s with workflow ID: %s", mediaID, workflowID)
 
 	// Start processing in the background
 	go s.runImportPipeline(m, workflowID)
@@ -242,7 +251,7 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 			UpdateTimestamp: time.Now(),
 		}
 		_ = database.SaveWorkflowStatus(wf)
-		
+
 		// Broadcast to SSE clients
 		payload, _ := json.Marshal(map[string]interface{}{
 			"workflow_id": workflowID,
@@ -261,6 +270,7 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 	defer os.Remove(tempWavPath)
 
 	if err := pipeline.ExtractAudio(m.FilePath, tempWavPath); err != nil {
+		logrus.Errorf("Audio extraction failed for media ID: %s, error: %v", m.MediaID, err)
 		updateStatus("FAILED", fmt.Sprintf("Audio extraction failed: %v", err), 0.0)
 		return
 	}
@@ -269,11 +279,13 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 	updateStatus("TRANSCRIBING", "Transcribing speech to text...", 35.0)
 	segments, err := pipeline.TranscribeAudio(tempWavPath, "ggml-base.bin")
 	if err != nil {
+		logrus.Errorf("Transcription failed for media ID: %s, error: %v", m.MediaID, err)
 		updateStatus("FAILED", fmt.Sprintf("Transcription failed: %v", err), 0.0)
 		return
 	}
 
 	if len(segments) == 0 {
+		logrus.Errorf("No audio segments transcribed for media ID: %s", m.MediaID)
 		updateStatus("FAILED", "No audio segments transcribed.", 0.0)
 		return
 	}
@@ -282,18 +294,13 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 	updateStatus("EMBEDDING", "Chunking text for embeddings...", 60.0)
 	chunks := pipeline.ChunkSegments(segments, 3, 1)
 
+	logrus.Infof("Transcription and chunking completed for media ID: %s. Total segments: %d, Total chunks: %d", m.MediaID, len(segments), len(chunks))
 	// 4. VECTOR EMBEDDINGS & DB STORAGE
 	totalChunks := len(chunks)
 	for idx, chunk := range chunks {
+		logrus.Infof("Processing chunk %d/%d for media ID: %s, Text: %s", idx+1, totalChunks, m.MediaID, chunks[idx].Text)
 		progress := 60.0 + (float64(idx)/float64(totalChunks))*35.0
 		updateStatus("EMBEDDING", fmt.Sprintf("Generating vector embedding for chunk %d/%d...", idx+1, totalChunks), progress)
-
-		// Get embedding from Ollama
-		vector, err := s.OllamaClient.GetEmbedding("nomic-embed-text", chunk.Text)
-		if err != nil {
-			updateStatus("FAILED", fmt.Sprintf("Embedding failed at chunk %d: %v", idx+1, err), 0.0)
-			return
-		}
 
 		// Save segment + embedding
 		chunk.TranscriptID = fmt.Sprintf("%s_chunk_%d", m.MediaID, idx)
@@ -301,7 +308,8 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 		chunk.WorkflowID = workflowID
 		chunk.Timestamp = time.Now()
 
-		if err := database.SaveTranscriptAndEmbedding(chunk, vector); err != nil {
+		if err := database.SaveTranscript(chunk); err != nil {
+			logrus.Errorf("Failed to save chunk %d database records for media ID: %s, error: %v", idx+1, m.MediaID, err)
 			updateStatus("FAILED", fmt.Sprintf("Failed to save chunk %d database records: %v", idx+1, err), 0.0)
 			return
 		}
@@ -309,6 +317,7 @@ func (s *Server) runImportPipeline(m database.Media, workflowID string) {
 
 	// 5. SUCCESS COMPLETED
 	updateStatus("COMPLETED", "Import pipeline completed successfully!", 100.0)
+	logrus.Infof("Import pipeline completed for media ID: %s with workflow ID: %s", m.MediaID, workflowID)
 }
 
 // 4. GET /api/media/list
@@ -354,48 +363,6 @@ func (s *Server) handleWorkflowStatus(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(wf)
-}
-
-// 6. GET /api/search
-func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	query := r.URL.Query().Get("q")
-	mediaID := r.URL.Query().Get("media_id")
-
-	if query == "" {
-		http.Error(w, "q (query) parameter is required", http.StatusBadRequest)
-		return
-	}
-	if mediaID == "" {
-		http.Error(w, "media_id parameter is required", http.StatusBadRequest)
-		return
-	}
-
-	// 1. Get embedding for search query text
-	queryVector, err := s.OllamaClient.GetEmbedding("nomic-embed-text", query)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Embedding query failed: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// 2. Perform DB Vector Search
-	results, err := database.SearchEmbeddings(queryVector, mediaID, 10)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Vector search query failed: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	// If results is nil, return empty list [] rather than null
-	if results == nil {
-		results = []database.SearchResult{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(results)
 }
 
 // 7. GET /api/workflow/stream (SSE Endpoint)
